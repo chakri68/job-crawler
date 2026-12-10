@@ -4,7 +4,12 @@
   "description": "Configuration for the job-cron career-page watcher.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["notifier", "failStreakAlert", "filters", "sources"],
+  "required": [
+    "notifier",
+    "failStreakAlert",
+    "filters",
+    "sources"
+  ],
   "properties": {
     "$schema": {
       "type": "string",
@@ -14,31 +19,63 @@
       "type": "object",
       "description": "Where new-job alerts are sent.",
       "additionalProperties": false,
-      "required": ["type"],
+      "required": [
+        "type"
+      ],
       "properties": {
         "type": {
           "description": "Alert channel. \"console\" just logs; \"discord\" POSTs to a webhook; \"telegram\" sends via the Bot API.",
-          "enum": ["discord", "telegram", "console"]
+          "enum": [
+            "discord",
+            "telegram",
+            "console"
+          ]
         },
         "webhookUrlEnv": {
           "type": "string",
           "description": "Name of the environment variable holding the webhook URL (for \"discord\") or the bot token (for \"telegram\"). e.g. DISCORD_WEBHOOK_URL or TELEGRAM_BOT_TOKEN",
-          "examples": ["DISCORD_WEBHOOK_URL", "TELEGRAM_BOT_TOKEN"]
+          "examples": [
+            "DISCORD_WEBHOOK_URL",
+            "TELEGRAM_BOT_TOKEN"
+          ]
         },
         "chatIdEnv": {
           "type": "string",
           "description": "Name of the environment variable holding the target chat id (used when type is \"telegram\"). e.g. TELEGRAM_CHAT_ID",
-          "examples": ["TELEGRAM_CHAT_ID"]
+          "examples": [
+            "TELEGRAM_CHAT_ID"
+          ]
         }
       },
       "allOf": [
         {
-          "if": { "properties": { "type": { "const": "discord" } } },
-          "then": { "required": ["webhookUrlEnv"] }
+          "if": {
+            "properties": {
+              "type": {
+                "const": "discord"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "webhookUrlEnv"
+            ]
+          }
         },
         {
-          "if": { "properties": { "type": { "const": "telegram" } } },
-          "then": { "required": ["webhookUrlEnv", "chatIdEnv"] }
+          "if": {
+            "properties": {
+              "type": {
+                "const": "telegram"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "webhookUrlEnv",
+              "chatIdEnv"
+            ]
+          }
         }
       ]
     },
@@ -52,39 +89,97 @@
       "type": "object",
       "description": "Keyword filters applied to every fetched job (case-insensitive substring match).",
       "additionalProperties": false,
-      "required": ["includeKeywords", "locationKeywords", "excludeKeywords"],
+      "required": [
+        "includeKeywords",
+        "locationKeywords",
+        "excludeKeywords"
+      ],
       "properties": {
         "includeKeywords": {
           "type": "array",
           "description": "Job is kept only if its TITLE contains at least one of these.",
-          "items": { "type": "string" },
-          "examples": [["software engineer", "backend", "new grad"]]
+          "items": {
+            "type": "string"
+          },
+          "examples": [
+            [
+              "software engineer",
+              "backend",
+              "new grad"
+            ]
+          ]
         },
         "locationKeywords": {
           "type": "array",
           "description": "Job is kept only if its location (or title) contains at least one of these. Empty array disables the location filter.",
-          "items": { "type": "string" },
-          "examples": [["india", "bengaluru", "remote"]]
+          "items": {
+            "type": "string"
+          },
+          "examples": [
+            [
+              "india",
+              "bengaluru",
+              "remote"
+            ]
+          ]
         },
         "excludeKeywords": {
           "type": "array",
           "description": "Job is DROPPED if its TITLE contains any of these (takes precedence over includes).",
-          "items": { "type": "string" },
-          "examples": [["senior", "staff", "manager", "sales"]]
+          "items": {
+            "type": "string"
+          },
+          "examples": [
+            [
+              "senior",
+              "staff",
+              "manager",
+              "sales"
+            ]
+          ]
         }
       }
     },
     "sources": {
       "type": "array",
       "description": "Career sources to poll.",
-      "items": { "$ref": "#/definitions/source" }
+      "items": {
+        "$ref": "#/definitions/source"
+      }
+    },
+    "tailor": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Resume tailoring options.",
+      "properties": {
+        "baseResume": {
+          "type": "string",
+          "description": "Base resume JSON path: absolute, ~/..., or relative to the project root. Default: resumes/base.json"
+        },
+        "model": {
+          "type": "string",
+          "description": "Model alias for `claude --model`. Default: sonnet"
+        },
+        "maxPages": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Max pages for the rendered PDF. Default: 1"
+        },
+        "maxAttempts": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Tailoring attempts before falling back to the base resume. Default: 3"
+        }
+      }
     }
   },
   "definitions": {
     "queryParams": {
       "type": "object",
       "description": "One set of query params passed to the source. All values are strings.",
-      "additionalProperties": { "type": "string" },
+      "additionalProperties": {
+        "type": "string"
+      },
       "properties": {
         "q": {
           "type": "string",
@@ -112,11 +207,11 @@
         },
         "dc": {
           "type": "string",
-          "description": "Workday datacenter from the careers host, e.g. \"wd5\" in tenant.wd5.myworkdayjobs.com. Structural — taken from the first query when an array is given."
+          "description": "Workday datacenter from the careers host, e.g. \"wd5\" in tenant.wd5.myworkdayjobs.com. Structural \u2014 taken from the first query when an array is given."
         },
         "site": {
           "type": "string",
-          "description": "Workday career-site id, e.g. \"External_Career_Site\". Structural — taken from the first query when an array is given."
+          "description": "Workday career-site id, e.g. \"External_Career_Site\". Structural \u2014 taken from the first query when an array is given."
         },
         "maxPages": {
           "type": "string",
@@ -127,7 +222,11 @@
     "source": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["provider", "company", "enabled"],
+      "required": [
+        "provider",
+        "company",
+        "enabled"
+      ],
       "properties": {
         "provider": {
           "description": "Fetcher type. ATS providers (greenhouse/lever/ashby/smartrecruiters) need a \"board\"; \"workday\" uses \"board\" as the tenant plus query.dc/query.site; \"custom\" needs a \"customKey\".",
@@ -142,8 +241,14 @@
         },
         "board": {
           "type": "string",
-          "description": "Board slug for ATS providers, e.g. \"stripe\" → boards-api.greenhouse.io/v1/boards/stripe/jobs. For \"workday\" this is the tenant (e.g. \"salesforce\").",
-          "examples": ["stripe", "databricks", "rippling", "Visa", "salesforce"]
+          "description": "Board slug for ATS providers, e.g. \"stripe\" \u2192 boards-api.greenhouse.io/v1/boards/stripe/jobs. For \"workday\" this is the tenant (e.g. \"salesforce\").",
+          "examples": [
+            "stripe",
+            "databricks",
+            "rippling",
+            "Visa",
+            "salesforce"
+          ]
         },
         "company": {
           "type": "string",
@@ -168,10 +273,14 @@
         "query": {
           "description": "Query params passed to the source (provider \"custom\" and \"workday\"). A single search object, or an array of search objects whose results are merged and de-duplicated by job id.",
           "oneOf": [
-            { "$ref": "#/definitions/queryParams" },
+            {
+              "$ref": "#/definitions/queryParams"
+            },
             {
               "type": "array",
-              "items": { "$ref": "#/definitions/queryParams" }
+              "items": {
+                "$ref": "#/definitions/queryParams"
+              }
             }
           ]
         }
@@ -192,15 +301,33 @@
             }
           },
           "then": {
-            "required": ["board"],
-            "not": { "required": ["customKey"] }
+            "required": [
+              "board"
+            ],
+            "not": {
+              "required": [
+                "customKey"
+              ]
+            }
           }
         },
         {
-          "if": { "properties": { "provider": { "const": "custom" } } },
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "custom"
+              }
+            }
+          },
           "then": {
-            "required": ["customKey"],
-            "not": { "required": ["board"] }
+            "required": [
+              "customKey"
+            ],
+            "not": {
+              "required": [
+                "board"
+              ]
+            }
           }
         }
       ]

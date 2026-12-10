@@ -1,11 +1,18 @@
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute } from "node:path";
 import { projectPath } from "./config.ts";
 import { Store } from "./store.ts";
 import { buildFetcher } from "./fetchers/index.ts";
 import { loadConfig } from "./config.ts";
 import { log } from "./logger.ts";
-import type { JobPosting, JobRow, SourceConfig } from "./types.ts";
+import type {
+  JobPosting,
+  JobRow,
+  SourceConfig,
+  TailorConfig,
+} from "./types.ts";
 
 /** Reconstruct a JobPosting from a stored row (jobId is the id minus its source prefix). */
 function rowToPosting(row: JobRow): JobPosting {
@@ -34,10 +41,18 @@ type Resume = Record<string, unknown> & {
 // Override with RESUME_PDF_CLI (e.g. to fall back to ./bin/resume-pdf.mjs).
 const PDF_CLI = process.env.RESUME_PDF_CLI ?? "resume-to-pdf";
 
-function readBaseResume(): Resume {
-  return JSON.parse(
-    readFileSync(projectPath("resumes", "base.json"), "utf8"),
-  ) as Resume;
+/** Resolve config.tailor.baseResume (absolute, ~/..., or project-relative). */
+function baseResumePath(cfg: TailorConfig): string {
+  const p = cfg.baseResume;
+  if (!p) return projectPath("resumes", "base.json");
+  if (p === "~" || p.startsWith("~/")) return homedir() + p.slice(1);
+  return isAbsolute(p) ? p : projectPath(p);
+}
+
+function readBaseResume(cfg: TailorConfig): Resume {
+  const path = baseResumePath(cfg);
+  log.info(`Base resume: ${path}`);
+  return JSON.parse(readFileSync(path, "utf8")) as Resume;
 }
 
 function buildPrompt(base: Resume, job: JobRow, description: string): string {
@@ -54,6 +69,10 @@ HARD RULES — these are absolute:
   job; rewrite the "summary" text and achievement bullets to mirror the job's language
   and emphasis; drop or de-emphasize clearly irrelevant projects.
 - You may NOT add new experience entries, new employers, or new factual claims.
+- Every number in your output (metrics, percentages, counts, latencies, years) MUST
+  appear verbatim in the base resume. Never round, inflate, or derive new numbers.
+- The result must fit on ONE printed page, so do not make it longer than the base:
+  when you add emphasis somewhere, cut something less relevant elsewhere.
 
 JOB:
 Company: ${job.company}
@@ -69,9 +88,10 @@ Return the tailored resume JSON now.`;
 }
 
 /** Run `claude -p`, feeding the prompt on stdin, return the model's text result. */
-function runClaude(prompt: string): Promise<string> {
+function runClaude(prompt: string, model: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn("claude", ["-p", "--output-format", "json"], {
+    const args = ["-p", "--output-format", "json", "--model", model];
+    const child = spawn("claude", args, {
       stdio: ["pipe", "pipe", "pipe"],
     });
     let out = "";
@@ -149,6 +169,38 @@ function validateSubset(base: Resume, tailored: Resume): string[] {
   return problems;
 }
 
+/** Every string value in a JSON tree, depth-first. */
+function stringsIn(v: unknown, out: string[] = []): string[] {
+  if (typeof v === "string") out.push(v);
+  else if (Array.isArray(v)) for (const x of v) stringsIn(x, out);
+  else if (v && typeof v === "object")
+    for (const x of Object.values(v)) stringsIn(x, out);
+  return out;
+}
+
+/** Numeric tokens ("70", "7.3", "1,000" → "1000") found in a JSON tree. */
+function numbersIn(v: unknown): Set<string> {
+  const nums = new Set<string>();
+  for (const s of stringsIn(v))
+    for (const m of s.matchAll(/\d+(?:[.,]\d+)*/g))
+      nums.add(m[0].replace(/,/g, ""));
+  return nums;
+}
+
+/** Reject any number the model introduced that isn't in the base resume. */
+export function validateNumbers(base: Resume, tailored: Resume): string[] {
+  const baseNums = numbersIn(base);
+  return [...numbersIn(tailored)]
+    .filter((n) => !baseNums.has(n))
+    .map((n) => `number not in base resume: "${n}"`);
+}
+
+/** Page count of a PDF (counts /Type /Page objects, not /Pages). */
+export function countPdfPages(pdfPath: string): number {
+  const bytes = readFileSync(pdfPath).toString("latin1");
+  return (bytes.match(/\/Type\s*\/Page(?!s)/g) ?? []).length;
+}
+
 function renderPdf(jsonPath: string, pdfPath: string): Promise<void> {
   return new Promise((resolve, reject) => {
     // A .mjs/.js override is run via node; a PATH command is run directly.
@@ -193,32 +245,60 @@ export async function tailor(idOrUrl: string): Promise<void> {
     );
   }
 
-  const base = readBaseResume();
+  const cfg: TailorConfig = loadConfig().tailor ?? {};
+  const model = cfg.model ?? "sonnet";
+  const maxPages = cfg.maxPages ?? 1;
+  const maxAttempts = Math.max(1, cfg.maxAttempts ?? 3);
+  const base = readBaseResume(cfg);
   const slug = `${job.company}-${job.id}`.replace(/[^a-zA-Z0-9._-]+/g, "_");
   const outDir = projectPath("resumes", "out");
   mkdirSync(outDir, { recursive: true });
   const jsonPath = `${outDir}/${slug}.json`;
   const pdfPath = `${outDir}/${slug}.pdf`;
 
-  let resume: Resume = base;
-  try {
-    const result = await runClaude(buildPrompt(base, job, description));
-    const tailored = extractJson(result) as Resume;
-    const problems = validateSubset(base, tailored);
-    if (problems.length) {
-      log.warn(
-        `Tailored resume failed validation, using base resume:\n - ${problems.join("\n - ")}`,
-      );
-    } else {
-      resume = tailored;
-      log.info("Tailored resume validated ✓");
+  // Tailor → validate facts → render → check page count; feed problems back and
+  // retry. If every attempt fails, ship the base resume instead.
+  const basePrompt = buildPrompt(base, job, description);
+  let feedback = "";
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    log.info(`Tailoring attempt ${attempt}/${maxAttempts} (model: ${model})`);
+    let tailored: Resume;
+    try {
+      const prompt = feedback
+        ? `${basePrompt}\n\nYOUR PREVIOUS ATTEMPT WAS REJECTED:\n${feedback}\nFix these and return the corrected JSON.`
+        : basePrompt;
+      tailored = extractJson(await runClaude(prompt, model)) as Resume;
+    } catch (err) {
+      log.warn("Tailoring call failed:", err);
+      continue;
     }
-  } catch (err) {
-    log.warn("Tailoring failed, falling back to base resume:", err);
+
+    const problems = [
+      ...validateSubset(base, tailored),
+      ...validateNumbers(base, tailored),
+    ];
+    if (problems.length) {
+      log.warn(`Validation failed:\n - ${problems.join("\n - ")}`);
+      feedback = problems.map((p) => `- ${p}`).join("\n");
+      continue;
+    }
+
+    writeFileSync(jsonPath, JSON.stringify(tailored, null, 2));
+    await renderPdf(jsonPath, pdfPath);
+    const pages = countPdfPages(pdfPath);
+    if (pages > maxPages) {
+      log.warn(`Rendered to ${pages} pages (max ${maxPages})`);
+      feedback = `- The PDF rendered to ${pages} pages; it must fit on ${maxPages}. Shorten it: drop the least relevant bullets or projects and tighten wording. Do not shrink anything by removing facts the job cares about.`;
+      continue;
+    }
+
+    log.info(`Tailored resume validated ✓ (${pages} page${pages === 1 ? "" : "s"})`);
+    log.info(`Done → ${pdfPath}`);
+    return;
   }
 
-  writeFileSync(jsonPath, JSON.stringify(resume, null, 2));
-  log.info(`Wrote ${jsonPath}`);
+  log.warn(`All ${maxAttempts} attempts failed; falling back to the base resume.`);
+  writeFileSync(jsonPath, JSON.stringify(base, null, 2));
   await renderPdf(jsonPath, pdfPath);
   log.info(`Done → ${pdfPath}`);
 }

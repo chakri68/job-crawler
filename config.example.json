@@ -4,6 +4,12 @@
     "webhookUrlEnv": "DISCORD_WEBHOOK_URL"
   },
   "failStreakAlert": 3,
+  "tailor": {
+    "baseResume": "resumes/base.json",
+    "model": "sonnet",
+    "maxPages": 1,
+    "maxAttempts": 3
+  },
   "filters": {
     "includeKeywords": [
       "software engineer",

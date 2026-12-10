@@ -61,6 +61,19 @@ export type Config = {
   sources: SourceConfig[];
   /** consecutive failures before a warning alert */
   failStreakAlert: number;
+  /** resume tailoring options (all optional) */
+  tailor?: TailorConfig;
+};
+
+export type TailorConfig = {
+  /** base resume JSON; absolute, ~/..., or relative to the project root. Default: resumes/base.json */
+  baseResume?: string;
+  /** model alias passed to `claude --model` (e.g. "sonnet"). Default: sonnet */
+  model?: string;
+  /** max pages the rendered PDF may have. Default: 1 */
+  maxPages?: number;
+  /** tailoring attempts before falling back to the base resume. Default: 3 */
+  maxAttempts?: number;
 };
 
 /** A stored source-health row (snake_case mirrors the SQLite schema). */
